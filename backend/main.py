@@ -3,12 +3,18 @@
 import logging
 from typing import Any
 
-from fastapi import FastAPI, Request, status
+from fastapi import FastAPI, File, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from backend.config import ConfigurationError, settings
+from backend.document_processor import (
+    MAX_UPLOAD_SIZE_BYTES,
+    DocumentProcessingError,
+    FileTooLargeError,
+    process_uploaded_pdf,
+)
 from backend.llm_service import LLMConfigurationError, get_provider_status
 
 logging.basicConfig(
@@ -39,8 +45,56 @@ class HealthResponse(BaseModel):
     provider: ProviderStatus
 
 
+class ExtractedPage(BaseModel):
+    """Response schema representing text extracted from a single PDF page."""
+
+    page_number: int
+    text: str
+
+
+class DocumentUploadResponse(BaseModel):
+    """Response schema for the POST /documents/upload endpoint."""
+
+    document_id: str
+    filename: str
+    total_pages: int
+    extracted_text: str
+    pages: list[ExtractedPage]
+    extraction_status: str
+
+
+async def _read_upload_with_limit(
+    upload_file: UploadFile,
+    max_size_bytes: int = MAX_UPLOAD_SIZE_BYTES,
+    chunk_size: int = 1024 * 1024,
+) -> bytes:
+    """Read an uploaded file in chunks and abort if it exceeds max_size_bytes."""
+    buffer = bytearray()
+    while True:
+        chunk = await upload_file.read(chunk_size)
+        if not chunk:
+            break
+        buffer.extend(chunk)
+        if len(buffer) > max_size_bytes:
+            max_mb = max_size_bytes / (1024 * 1024)
+            raise FileTooLargeError(
+                f"File size exceeds the maximum allowed limit of {max_mb:.0f} MB."
+            )
+    return bytes(buffer)
+
+
 def _register_exception_handlers(app: FastAPI) -> None:
     """Register global JSON exception handlers for consistent error responses."""
+
+    @app.exception_handler(DocumentProcessingError)
+    async def handle_document_error(
+        _request: Request, exc: DocumentProcessingError
+    ) -> JSONResponse:
+        logger.warning("Document processing error (%s): %s", exc.status_code, exc)
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": str(exc)},
+        )
 
     @app.exception_handler(LLMConfigurationError)
     async def handle_llm_config_error(
@@ -84,7 +138,7 @@ def create_app() -> FastAPI:
             "http://127.0.0.1:8501",
         ],
         allow_credentials=False,
-        allow_methods=["GET"],
+        allow_methods=["GET", "POST"],
         allow_headers=["*"],
     )
 
@@ -105,6 +159,36 @@ def create_app() -> FastAPI:
             "environment": settings.app_env,
             "provider": get_provider_status(settings),
         }
+
+    @application.post(
+        "/documents/upload",
+        response_model=DocumentUploadResponse,
+        status_code=status.HTTP_200_OK,
+        tags=["Documents"],
+        summary="Upload a PDF document and extract its text page by page",
+    )
+    async def upload_document(file: UploadFile = File(...)) -> dict[str, Any]:
+        """Validate, extract text from, and store an uploaded PDF file."""
+        try:
+            file_bytes = await _read_upload_with_limit(
+                file, max_size_bytes=MAX_UPLOAD_SIZE_BYTES
+            )
+            extracted = process_uploaded_pdf(
+                filename=file.filename,
+                file_bytes=file_bytes,
+                content_type=file.content_type,
+                upload_dir=settings.upload_dir,
+            )
+            logger.info(
+                "Processed PDF document_id=%s filename=%r pages=%d status=%s",
+                extracted.document_id,
+                extracted.filename,
+                extracted.total_pages,
+                extracted.extraction_status,
+            )
+            return extracted.to_dict()
+        finally:
+            await file.close()
 
     return application
 

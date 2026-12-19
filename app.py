@@ -1,4 +1,4 @@
-"""Main Streamlit entry point for the StudyMate AI application (Phase 1)."""
+"""Main Streamlit entry point for the StudyMate AI application (Phase 2)."""
 
 from typing import Any
 
@@ -6,6 +6,7 @@ import httpx
 import streamlit as st
 
 from backend.config import settings
+from frontend.dashboard import render_document_upload
 
 
 def fetch_backend_health(api_base_url: str, timeout: float = 5.0) -> tuple[dict[str, Any] | None, str | None]:
@@ -88,7 +89,7 @@ def main() -> None:
 
     st.title(f"📚 {settings.app_name}")
     st.caption(
-        "Phase 1 Foundation — Configuration, FastAPI health check, and Groq provider setup."
+        "Phase 2 — Configuration, FastAPI health check, PDF upload, and text extraction."
     )
     st.divider()
 
@@ -96,9 +97,12 @@ def main() -> None:
     render_health_section(health, error)
 
     st.divider()
+    render_document_upload(settings.api_base_url)
+
+    st.divider()
     st.subheader("Upcoming Phases")
     st.write(
-        "PDF processing, RAG indexing, chatbot Q&A, study aids, and quizzes "
+        "Embeddings, vector databases, RAG retrieval, chatbot Q&A, study aids, and quizzes "
         "will be implemented in subsequent phases."
     )
 

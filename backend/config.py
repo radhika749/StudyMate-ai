@@ -8,11 +8,7 @@ from typing import Any
 from dotenv import load_dotenv
 
 BASE_DIR: Path = Path(__file__).resolve().parent.parent
-ENV_PATH: Path = BASE_DIR / ".env"
-
-# Load environment variables from the project-level .env file without overriding
-# variables already set in the process environment.
-load_dotenv(dotenv_path=ENV_PATH, override=False)
+ENV_PATH: Path = (BASE_DIR / ".env").resolve()
 
 
 class ConfigurationError(ValueError):
@@ -86,8 +82,17 @@ class Settings:
         }
 
 
+def _load_env_file(env_path: Path = ENV_PATH) -> bool:
+    """Load environment variables from the resolved project-root .env file."""
+    if not env_path.is_file():
+        return False
+    return load_dotenv(dotenv_path=env_path, override=False)
+
+
 def load_settings() -> Settings:
-    """Load application settings from the current environment."""
+    """Load application settings from the project .env file and environment."""
+    _load_env_file(ENV_PATH)
+
     backend_host = os.getenv("BACKEND_HOST", "127.0.0.1").strip() or "127.0.0.1"
     backend_port = _parse_port(os.getenv("BACKEND_PORT"), default=8000)
     default_api_url = f"http://{backend_host}:{backend_port}"
